@@ -1,0 +1,189 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Scheduleur — manage</title>
+<style>
+  :root { color-scheme: light dark; }
+  * { box-sizing: border-box; }
+  body { font: 16px/1.5 system-ui, sans-serif; margin: 0; padding: 1.25rem; max-width: 36rem; margin-inline: auto; }
+  h1 { font-size: 1.4rem; margin: .2rem 0 .3rem; }
+  .meta { color: #888; font-size: .9rem; margin-bottom: 1rem; }
+  .meta a { word-break: break-all; }
+  label { display: block; font-weight: 600; margin: 1rem 0 .3rem; }
+  input, button, select { font: inherit; padding: .55rem .7rem; border: 1px solid #8886; border-radius: .5rem; background: Canvas; color: CanvasText; }
+  input:disabled, select:disabled { opacity: .6; }
+  #title { width: 100%; }
+  .win { border: 1px solid #8886; border-radius: .5rem; padding: .6rem; margin-bottom: .6rem; }
+  .win.locked { border-color: #2563eb55; }
+  .row { display: flex; gap: .5rem; align-items: center; margin-top: .5rem; }
+  .row input, .row select { flex: 1; min-width: 0; }
+  .row span { color: #888; }
+  .badge { font-size: .78rem; color: #2563eb; font-weight: 600; }
+  .win-del { flex: 0 0 auto; }
+  button.primary { margin-top: 1.2rem; width: 100%; background: #2563eb; color: #fff; border: none; font-weight: 600; cursor: pointer; padding: .7rem; }
+  button.link { background: none; border: 1px dashed #8888; cursor: pointer; margin-top: .3rem; }
+  .hint { color: #888; font-size: .85rem; }
+  #msg { margin-top: .9rem; font-weight: 600; }
+  #msg.ok { color: #16a34a; } #msg.err { color: #dc2626; }
+</style>
+</head>
+<body>
+<h1>Manage event</h1>
+<div class="meta" id="meta"></div>
+
+<div id="form" hidden>
+  <label for="title">Title</label>
+  <input id="title" placeholder="Event title">
+
+  <label>Slots <span class="hint">(rename freely; slots with bookings are locked)</span></label>
+  <div id="windows"></div>
+  <button type="button" class="link" id="addWin">+ add slot</button>
+
+  <button type="button" class="primary" id="save">Save changes</button>
+  <div id="msg"></div>
+</div>
+
+<script>
+const $ = s => document.querySelector(s);
+const TOKEN = location.pathname.split('/').pop();
+const toHHMM = m => String((m / 60 | 0)).padStart(2, '0') + ':' + String(m % 60).padStart(2, '0');
+
+// 24-hour time dropdown; value is minutes-from-midnight (1440 = 24:00 end-of-day).
+function timeSelect(min, isEnd, disabled) {
+  const sel = document.createElement('select');
+  const lo = isEnd ? 5 : 0, hi = isEnd ? 1440 : 1435;
+  for (let m = lo; m <= hi; m += 5) {
+    const o = document.createElement('option'); o.value = m; o.textContent = toHHMM(m); sel.appendChild(o);
+  }
+  sel.value = min; sel.disabled = disabled;
+  return sel;
+}
+
+let ev = null;
+
+function dayLabel(i) {
+  const d = new Date(ev.date + 'T00:00'); d.setDate(d.getDate() + i);
+  const s = d.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' });
+  return `Day ${i + 1} · ${s}`;
+}
+
+// How many reservations sit inside a given slot (same day+lane, overlapping time).
+function bookings(slot) {
+  return ev.reservations.filter(r =>
+    r.day === slot.day && r.lane === slot.lane && r.start_min < slot.end && r.end_min > slot.start).length;
+}
+
+function daySelect(day, disabled) {
+  const sel = document.createElement('select');
+  sel.className = 'day';
+  for (let i = 0; i < ev.days; i++) {
+    const o = document.createElement('option'); o.value = i; o.textContent = dayLabel(i); sel.appendChild(o);
+  }
+  sel.value = day; sel.disabled = disabled;
+  return sel;
+}
+
+function addRow(slot, isNew) {
+  const booked = isNew ? 0 : bookings(slot);
+  const locked = booked > 0;                       // has reservations → don't let times/day change
+  const win = document.createElement('div');
+  win.className = 'win' + (locked ? ' locked' : '');
+  win.dataset.lane = isNew ? '' : String(slot.lane); // '' → assign a fresh lane on save
+
+  const nameRow = document.createElement('div'); nameRow.className = 'row';
+  const name = document.createElement('input'); name.className = 'name'; name.placeholder = 'Slot name'; name.value = slot.name || '';
+  nameRow.appendChild(name);
+  if (locked) { const b = document.createElement('span'); b.className = 'badge'; b.textContent = `${booked} booked`; nameRow.appendChild(b); }
+
+  const timeRow = document.createElement('div'); timeRow.className = 'row';
+  const sel = daySelect(slot.day || 0, locked);
+  const from = timeSelect(slot.start, false, locked); from.className = 'from';
+  const to = timeSelect(slot.end, true, locked); to.className = 'to';
+  const sep = document.createElement('span'); sep.textContent = '–';
+  timeRow.append(sel, from, sep, to);
+  if (!locked) {
+    const del = document.createElement('button'); del.className = 'win-del'; del.textContent = '✕';
+    del.onclick = () => win.remove();
+    timeRow.appendChild(del);
+  }
+
+  win.append(nameRow, timeRow);
+  $('#windows').appendChild(win);
+}
+
+async function load() {
+  let res;
+  try { res = await fetch('/api/manage/' + TOKEN); }
+  catch (e) { $('#meta').textContent = 'Could not reach server: ' + e; return; }
+  if (!res.ok) { $('#meta').textContent = 'Unknown or invalid management link.'; return; }
+  ev = await res.json();
+  ev.availability.forEach(s => { s.day = s.day || 0; s.lane = s.lane || 0; });
+  ev.reservations.forEach(r => { r.day = r.day || 0; r.lane = r.lane || 0; });
+  ev.availability.sort((a, b) => a.day - b.day || a.lane - b.lane || a.start - b.start);
+
+  const base = '__PUBLIC_URL__' || location.origin;   // PUBLIC_URL env var, else the address bar
+  const link = base + '/e/' + ev.share_token;
+  $('#meta').innerHTML = 'Public link: <a target="_blank" rel="noopener"></a>';
+  $('#meta a').textContent = link;
+  $('#meta a').href = link;
+  $('#title').value = ev.title || '';
+  ev.availability.forEach(s => addRow(s, false));
+  $('#form').hidden = false;
+}
+
+// Assign a lane to any new slot (lane === null), keeping existing lanes fixed and
+// picking the lowest lane with no time-overlap on that day.
+function assignNewLanes(slots) {
+  const byDay = {};
+  slots.forEach(s => (byDay[s.day] = byDay[s.day] || []).push(s));
+  for (const day in byDay) {
+    const occ = {}; // lane -> [[start,end], ...]
+    for (const s of byDay[day]) if (s.lane != null) (occ[s.lane] = occ[s.lane] || []).push([s.start, s.end]);
+    for (const s of byDay[day]) if (s.lane == null) {
+      let L = 0;
+      while ((occ[L] || []).some(([a, b]) => s.start < b && s.end > a)) L++;
+      s.lane = L; (occ[L] = occ[L] || []).push([s.start, s.end]);
+    }
+  }
+}
+
+function setMsg(text, ok) { const m = $('#msg'); m.textContent = text; m.className = ok ? 'ok' : 'err'; }
+
+$('#addWin').onclick = () => {
+  const rows = document.querySelectorAll('#windows .win');
+  const last = rows[rows.length - 1];
+  const startMin = last ? +last.querySelector('.to').value : 9 * 60;
+  const day = last ? +last.querySelector('.day').value : 0;
+  addRow({ name: '', day, start: startMin, end: Math.min(startMin + 60, 1440) }, true);
+};
+
+$('#save').onclick = async () => {
+  setMsg('', true);
+  const slots = [...document.querySelectorAll('#windows .win')].map(w => ({
+    name: w.querySelector('.name').value.trim(),
+    day: +w.querySelector('.day').value,
+    start: +w.querySelector('.from').value,
+    end: +w.querySelector('.to').value,
+    lane: w.dataset.lane === '' ? null : +w.dataset.lane,
+  })).filter(s => s.end > s.start);
+  if (!slots.length) { setMsg('Add at least one valid slot.', false); return; }
+  assignNewLanes(slots);
+
+  const res = await fetch('/api/manage/' + TOKEN, {
+    method: 'PUT', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ title: $('#title').value, availability: slots }),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (res.ok) { setMsg('Saved. Reloading…', true); setTimeout(load2, 700); }
+  else { setMsg(data.error || 'Save failed.', false); }
+};
+
+// Reload fresh state after a save (rebuild rows so new slots pick up their lanes).
+async function load2() { $('#windows').innerHTML = ''; await load(); setMsg('Saved.', true); }
+
+load();
+</script>
+</body>
+</html>

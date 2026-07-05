@@ -1,0 +1,165 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Scheduleur — Admin</title>
+<style>
+  :root { color-scheme: light dark; }
+  * { box-sizing: border-box; }
+  body { font: 15px/1.5 system-ui, sans-serif; margin: 0; padding: 1.25rem; max-width: 62rem; margin-inline: auto; }
+  h1 { font-size: 1.4rem; margin: .2rem 0 .2rem; }
+  .note { color: #888; font-size: .85rem; margin-bottom: 1rem; }
+  .bar { display: flex; gap: .5rem; align-items: center; margin-bottom: 1rem; flex-wrap: wrap; }
+  button { font: inherit; padding: .45rem .8rem; border: 1px solid #8886; border-radius: .5rem; background: Canvas; color: CanvasText; cursor: pointer; }
+  button.danger { border-color: #dc2626; color: #dc2626; }
+  button.primary { background: #2563eb; color: #fff; border: none; }
+  table { border-collapse: collapse; width: 100%; }
+  th, td { text-align: left; padding: .45rem .5rem; border-bottom: 1px solid #8883; vertical-align: top; }
+  th { color: #888; font-weight: 600; font-size: .82rem; }
+  td.num { text-align: right; font-variant-numeric: tabular-nums; }
+  .muted { color: #888; }
+  a { color: #2563eb; }
+  .actions { display: flex; gap: .35rem; flex-wrap: wrap; }
+  .actions button { padding: .25rem .55rem; font-size: .85rem; }
+  .res { margin: .2rem 0 .6rem; padding: .4rem .6rem; border-left: 3px solid #8884; }
+  .res li { display: flex; gap: .5rem; align-items: center; padding: .2rem 0; border-bottom: 1px solid #8882; list-style: none; }
+  .res ul { padding: 0; margin: 0; }
+  .res .who { flex: 1; }
+  .res .when { color: #888; font-size: .85rem; }
+  .empty { color: #888; padding: 1rem 0; }
+  #msg { margin-left: auto; color: #16a34a; font-size: .85rem; }
+  h2 { font-size: 1.05rem; margin: 1.8rem 0 .4rem; }
+  #audit { font-size: .85rem; }
+  #audit td { border-bottom: 1px solid #8882; }
+  #audit .act { font-weight: 600; white-space: nowrap; }
+  #audit .ts { color: #888; white-space: nowrap; }
+</style>
+</head>
+<body>
+<h1>Scheduleur — Admin</h1>
+<div class="note">Loopback-only (127.0.0.1:8090). Not reachable from the network. Actions here are permanent.</div>
+
+<div class="bar">
+  <button class="primary" id="refresh">Refresh</button>
+  <button class="danger" id="purge">Purge past events</button>
+  <span id="msg"></span>
+</div>
+
+<table>
+  <thead>
+    <tr>
+      <th>ID</th><th>Title</th><th>Owner</th><th>Dates</th>
+      <th class="num">Days</th><th class="num">Slots</th><th class="num">Res.</th><th>Actions</th>
+    </tr>
+  </thead>
+  <tbody id="rows"></tbody>
+</table>
+<div class="empty" id="empty" hidden>No events.</div>
+
+<h2>Audit log <span class="muted" style="font-weight:400;font-size:.8rem">(last 200 admin actions)</span></h2>
+<table id="audit"><tbody id="auditRows"></tbody></table>
+<div class="empty" id="auditEmpty" hidden>No admin actions logged yet.</div>
+
+<script>
+const $ = s => document.querySelector(s);
+const fmt = m => String((m/60|0)).padStart(2,'0') + ':' + String(m%60).padStart(2,'0');
+const PUBLIC = `${location.protocol}//${location.hostname}:8080`;
+
+function flash(t) { const m = $('#msg'); m.textContent = t; setTimeout(() => { m.textContent = ''; }, 3000); }
+
+async function load() {
+  const res = await fetch('/api/events');
+  const { events } = await res.json();
+  const tb = $('#rows'); tb.innerHTML = '';
+  $('#empty').hidden = events.length > 0;
+  for (const e of events) {
+    const tr = document.createElement('tr');
+    tr.innerHTML =
+      `<td class="num">${e.id}</td>
+       <td class="t"></td>
+       <td class="o muted"></td>
+       <td class="d muted"></td>
+       <td class="num">${e.days}</td>
+       <td class="num">${e.slot_count}</td>
+       <td class="num">${e.reservation_count}</td>
+       <td><div class="actions">
+         <a href="${PUBLIC}/e/${e.share_token}" target="_blank" rel="noopener"><button>Open</button></a>
+         <button class="res-btn">Reservations</button>
+         <button class="danger del-btn">Delete</button>
+       </div></td>`;
+    tr.querySelector('.t').textContent = e.title || '(untitled)';
+    tr.querySelector('.o').textContent = e.owner_name || '—';
+    const end = new Date(e.date + 'T00:00'); end.setDate(end.getDate() + (e.days - 1));
+    const iso = d => `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
+    tr.querySelector('.d').textContent = e.date + (e.days > 1 ? ' → ' + iso(end) : '') + ' · ' + e.timezone;
+    tr.querySelector('.del-btn').onclick = () => delEvent(e);
+    const detailTr = document.createElement('tr');
+    const detailTd = document.createElement('td'); detailTd.colSpan = 8; detailTd.hidden = true;
+    detailTr.appendChild(detailTd);
+    tr.querySelector('.res-btn').onclick = () => toggleRes(e.id, detailTd);
+    tb.append(tr, detailTr);
+  }
+  loadAudit();
+}
+
+async function loadAudit() {
+  const res = await fetch('/api/audit');
+  const { entries } = await res.json();
+  const tb = $('#auditRows'); tb.innerHTML = '';
+  $('#auditEmpty').hidden = entries.length > 0;
+  for (const a of entries) {
+    const tr = document.createElement('tr');
+    const ts = document.createElement('td'); ts.className = 'ts'; ts.textContent = a.created_at;
+    const act = document.createElement('td'); act.className = 'act'; act.textContent = a.action;
+    const det = document.createElement('td'); det.textContent = a.detail || '';
+    tr.append(ts, act, det); tb.appendChild(tr);
+  }
+}
+
+async function toggleRes(id, td) {
+  if (!td.hidden) { td.hidden = true; td.innerHTML = ''; return; }
+  const res = await fetch('/api/events/' + id);
+  const { reservations } = await res.json();
+  td.hidden = false;
+  const box = document.createElement('div'); box.className = 'res';
+  if (!reservations.length) { box.innerHTML = '<span class="muted">No reservations.</span>'; }
+  else {
+    const ul = document.createElement('ul');
+    for (const r of reservations) {
+      const li = document.createElement('li');
+      const who = document.createElement('span'); who.className = 'who'; who.textContent = r.who;
+      const when = document.createElement('span'); when.className = 'when';
+      when.textContent = `day ${r.day + 1} · lane ${r.lane + 1} · ${fmt(r.start_min)}–${fmt(r.end_min)} · ${r.created_at}`;
+      const del = document.createElement('button'); del.className = 'danger'; del.textContent = 'Delete';
+      del.onclick = async () => {
+        if (!confirm(`Delete reservation by "${r.who}"?`)) return;
+        const d = await fetch('/api/reservations/' + r.id, { method: 'DELETE' });
+        if (d.ok) { flash('Reservation deleted'); li.remove(); load(); }
+      };
+      li.append(who, when, del); ul.appendChild(li);
+    }
+    box.appendChild(ul);
+  }
+  td.innerHTML = ''; td.appendChild(box);
+}
+
+async function delEvent(e) {
+  if (!confirm(`Delete event "${e.title || e.id}" and its ${e.reservation_count} reservation(s)? This cannot be undone.`)) return;
+  const res = await fetch('/api/events/' + e.id, { method: 'DELETE' });
+  if (res.ok) { flash('Event deleted'); load(); } else { alert('Delete failed'); }
+}
+
+$('#refresh').onclick = load;
+$('#purge').onclick = async () => {
+  if (!confirm('Delete ALL events whose last day is in the past (and their reservations)?')) return;
+  const res = await fetch('/api/purge', { method: 'POST' });
+  const d = await res.json();
+  flash(`Purged ${d.purged} past event(s)`);
+  load();
+};
+
+load();
+</script>
+</body>
+</html>

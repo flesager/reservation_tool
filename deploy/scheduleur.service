@@ -1,0 +1,33 @@
+# systemd unit for scheduleur.
+#   sudo useradd --system --no-create-home --shell /usr/sbin/nologin scheduleur
+#   sudo mkdir -p /opt/scheduleur /var/lib/scheduleur
+#   sudo cp target/release/scheduleur /opt/scheduleur/
+#   sudo chown -R scheduleur:scheduleur /var/lib/scheduleur
+#   sudo cp deploy/scheduleur.env.example /etc/scheduleur.env   # then edit it
+#   sudo chown scheduleur:scheduleur /etc/scheduleur.env && sudo chmod 600 /etc/scheduleur.env
+#   sudo cp deploy/scheduleur.service /etc/systemd/system/
+#   sudo systemctl enable --now scheduleur
+[Unit]
+Description=Scheduleur reservation poll
+After=network.target
+
+[Service]
+User=scheduleur
+Group=scheduleur
+WorkingDirectory=/opt/scheduleur
+ExecStart=/opt/scheduleur/scheduleur
+Restart=on-failure
+RestartSec=2
+
+# All configuration lives in this file (chmod 600, owned by the service user).
+EnvironmentFile=/etc/scheduleur.env
+
+# Sandboxing
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/var/lib/scheduleur
+
+[Install]
+WantedBy=multi-user.target

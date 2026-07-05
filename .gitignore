@@ -1,0 +1,10 @@
+# Build artifacts
+/target
+
+# Runtime database (contains real user data + secret tokens)
+scheduleur.db
+scheduleur.db-shm
+scheduleur.db-wal
+
+# Real config (only the .example belongs in git)
+scheduleur.env

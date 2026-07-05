@@ -1,0 +1,699 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title data-i18n="pageTitle">Scheduleur</title>
+<style>
+  :root { color-scheme: light dark; }
+  * { box-sizing: border-box; }
+  body {
+    font: 16px/1.5 system-ui, sans-serif;
+    margin: 0; padding: 1rem 1rem 6rem;
+    max-width: 56rem; margin-inline: auto;
+  }
+  h1 { font-size: 1.3rem; margin: .2rem 0 .1rem; }
+  .meta { color: #888; font-size: .9rem; margin-bottom: 1rem; }
+  .topbar { display: flex; align-items: center; justify-content: space-between; gap: .5rem; margin-bottom: .3rem; }
+  .langsel { display: flex; align-items: center; gap: .4rem; }
+  .langsel .flag { font-size: 1.25rem; line-height: 1; }
+  .topbar select { font: inherit; padding: .3rem .5rem; border: 1px solid #8886; border-radius: .5rem; background: Canvas; color: CanvasText; }
+  .sharebtn { font: inherit; display: flex; align-items: center; gap: .35rem; padding: .35rem .7rem;
+              border: 1px solid #8886; border-radius: .5rem; background: Canvas; color: CanvasText; cursor: pointer; }
+  .sharebtn:hover { background: #2563eb14; }
+  #shareModal { position: fixed; inset: 0; z-index: 50; background: #0007;
+                display: flex; align-items: center; justify-content: center; }
+  #shareModal[hidden] { display: none; }
+  .sharebox { position: relative; width: 90%; max-width: 20rem; background: Canvas; color: CanvasText;
+              border-radius: .7rem; padding: 1.1rem; box-shadow: 0 12px 34px #0006; }
+  .sharebox .close { position: absolute; top: .3rem; right: .5rem; background: none; border: none;
+                     font-size: 1.15rem; cursor: pointer; color: CanvasText; }
+  .sharebox .sharetitle { font-weight: 700; margin-bottom: .8rem; }
+  .sharelink { display: flex; gap: .4rem; margin-bottom: .9rem; }
+  .sharelink input { flex: 1; min-width: 0; font: inherit; padding: .45rem; border: 1px solid #8886;
+                     border-radius: .4rem; background: Canvas; color: CanvasText; }
+  .sharelink button { font: inherit; padding: .45rem .8rem; border: none; border-radius: .4rem;
+                      background: #2563eb; color: #fff; cursor: pointer; white-space: nowrap; }
+  .sharebox img { display: block; width: 100%; max-width: 15rem; margin: 0 auto;
+                  background: #fff; border-radius: .4rem; padding: .4rem; }
+  .legend { display: flex; align-items: center; gap: .4rem; font-size: .8rem; color: #888; margin-bottom: .5rem; }
+  .legend i { width: 1.2rem; height: .8rem; border-radius: 2px; display: inline-block; }
+
+  /* The timeline is its own scroll area so the day/slot headers can stick to its top. */
+  #timeline { user-select: none; display: flex; gap: .75rem; overflow: auto; max-height: 72vh;
+              padding-bottom: .5rem; align-items: flex-start; }
+  /* A day = one shared time column + one column per lane, all on the same 5-min rows
+     (fixed 15px each) so parallel slots line up by clock time across lanes.
+     .daycol width is set in JS (Firefox needs an explicit length for the header to fill). */
+  .daycol { flex: 0 0 auto; }
+  .dayhead { position: sticky; top: 0; z-index: 4; height: 1.9rem; margin: 0; background: Canvas;
+             display: flex; align-items: center; justify-content: center;
+             font-weight: 700; font-size: .95rem; white-space: nowrap;
+             border: 1px solid #8886; border-bottom: none; border-radius: .5rem .5rem 0 0; }
+  .daygrid { display: flex; width: 100%; overflow: hidden;
+             border: 1px solid #8886; border-radius: 0 0 .5rem .5rem; }
+  .timecol { flex: 0 0 3.4rem; padding: .3rem 0; }
+  .lanecol { flex: 0 0 10.5rem; padding: .3rem 0; border-left: 1px solid #8886; }
+  .tcell { height: 15px; font-size: .72rem; color: #888; display: flex; align-items: center;
+           justify-content: flex-end; padding-right: .4rem; white-space: nowrap; }
+  .lrow { display: flex; height: 15px; }
+  /* Each available cell is split: left half books the whole slot, right half is the
+     5-minute drag zone (for people who can only attend part of a slot). */
+  /* A slot is one continuous strip. Tap it to book the whole slot; press-and-hold then
+     drag to select part of it at 5-minute granularity. Selection is shown as a fill. */
+  .track { flex: 1; position: relative; touch-action: none; }
+  .track.avail { cursor: pointer; background: #80808012; }
+  .track.avail:hover { background: #2563eb14; }
+  .track.gap { background: repeating-linear-gradient(45deg,#8881 0 4px,transparent 4px 8px); }
+  .slot-start { border-top: 1px solid #8886; }
+  .slot-end { border-bottom: 1px solid #8886; }
+  .sel-fill { background: #2563eb40 !important; }
+  .slotlabel { position: absolute; top: 0; left: .25rem; z-index: 1; pointer-events: none;
+               font-size: .72rem; font-weight: 600; color: CanvasText; white-space: nowrap; }
+  .heat { flex: 0 0 1.9rem; position: relative; border-left: 1px solid #8884; }
+  .heat.has { cursor: pointer; }
+  .heat .n { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+             font-size: .62rem; font-weight: 700; color: #fff; }
+  .hourline { border-top: 1px solid #8885; }
+
+  #pop {
+    position: fixed; z-index: 30; display: none; max-width: 15rem;
+    background: Canvas; color: CanvasText; border: 1px solid #8886; border-radius: .55rem;
+    padding: .5rem .7rem; box-shadow: 0 6px 18px #0004; font-size: .85rem;
+  }
+  #pop.show { display: block; }
+  #pop .t { color: #888; font-size: .74rem; margin-bottom: .15rem; }
+  #pop .names { font-weight: 600; }
+
+  #panel {
+    position: fixed; left: 0; right: 0; bottom: 0;
+    background: Canvas; border-top: 1px solid #8886;
+    padding: .8rem 1rem; display: none;
+    box-shadow: 0 -4px 12px #0002;
+  }
+  #panel.show { display: block; }
+  #panel .sel-label { font-weight: 600; margin-bottom: .5rem; }
+  #panel input { font: inherit; width: 100%; padding: .6rem; border: 1px solid #8886; border-radius: .5rem; background: Canvas; color: CanvasText; margin-bottom: .5rem; }
+  #panel .btns { display: flex; gap: .5rem; }
+  #panel button { font: inherit; flex: 1; padding: .6rem; border-radius: .5rem; border: none; cursor: pointer; }
+  #panel .go { background: #2563eb; color: #fff; font-weight: 600; }
+  #panel .cancel { background: #8883; color: CanvasText; }
+
+  h2 { font-size: 1rem; margin: 1.4rem 0 .4rem; }
+  .peak { margin-bottom: .7rem; }
+  .peak b { font-size: 1.05rem; }
+  .hint { color: #888; font-size: .9rem; }
+  #stats table { border-collapse: collapse; width: 100%; font-size: .9rem; }
+  #stats th, #stats td { padding: .3rem .45rem; border-bottom: 1px solid #8882; text-align: left; }
+  #stats th { color: #888; font-weight: 600; }
+  #stats td.num, #stats th.num { text-align: right; font-variant-numeric: tabular-nums; }
+  #stats tr.top td { font-weight: 700; }
+  ul { list-style: none; padding: 0; margin: 0; }
+  li { display: flex; align-items: center; gap: .5rem; padding: .35rem 0; border-bottom: 1px solid #8882; }
+  li .who { flex: 1; }
+  li .when { color: #888; font-size: .85rem; }
+  li button { font: inherit; background: none; border: 1px solid #8886; border-radius: .4rem; cursor: pointer; padding: .1rem .5rem; }
+  .err { color: #dc2626; }
+</style>
+</head>
+<body>
+<div class="topbar">
+  <button id="shareBtn" class="sharebtn"><span aria-hidden="true">🔗</span><span id="shareBtnText">Share</span></button>
+  <div class="langsel"><span id="flag" class="flag"></span><select id="lang" aria-label="Language"></select></div>
+</div>
+
+<div id="shareModal" hidden>
+  <div class="sharebox">
+    <button class="close" id="shareClose" aria-label="Close">✕</button>
+    <div class="sharetitle" id="shareTitle">Share this event</div>
+    <div class="sharelink">
+      <input id="shareUrl" readonly>
+      <button id="shareCopy">Copy</button>
+    </div>
+    <img id="shareQr" alt="QR code">
+  </div>
+</div>
+<h1 id="title">…</h1>
+<div class="meta" id="meta"></div>
+<div class="hint" id="splitHint" style="margin: .2rem 0 .7rem"></div>
+<div id="timeline"></div>
+<div id="pop"></div>
+
+<h2 data-i18n="stats">Stats</h2>
+<div id="stats"></div>
+
+<h2 data-i18n="reservations">Reservations</h2>
+<ul id="list"></ul>
+<div id="err" class="err"></div>
+
+<div id="panel">
+  <div class="sel-label" id="selLabel"></div>
+  <input id="who" data-i18n-ph="phName" autocomplete="name">
+  <div class="btns">
+    <button class="cancel" id="cancelBtn" data-i18n="cancel">Cancel</button>
+    <button class="go" id="goBtn" data-i18n="reserve">Reserve</button>
+  </div>
+</div>
+
+<script>
+const $ = s => document.querySelector(s);
+const TOKEN = location.pathname.split('/').pop();
+const BASE = '__PUBLIC_URL__' || location.origin;   // PUBLIC_URL env var, else the address bar
+const STEP = 5;
+const fmt = m => String((m/60|0)).padStart(2,'0') + ':' + String(m%60).padStart(2,'0');
+const mine = JSON.parse(localStorage.getItem('res:' + TOKEN) || '{}'); // {id: edit_token}
+
+const LANGS = { en:'English', fr:'Français', de:'Deutsch', es:'Español', it:'Italiano', pt:'Português', nl:'Nederlands', eo:'Esperanto' };
+const FLAGS = { en:'🇬🇧', fr:'🇫🇷', de:'🇩🇪', es:'🇪🇸', it:'🇮🇹', pt:'🇵🇹', nl:'🇳🇱', eo:'🇪🇺' };
+const SPLITHINT = {
+  en: 'Tap a slot to book it whole — or press & hold, then drag, to pick just part of it.',
+  fr: 'Touchez un créneau pour le réserver entièrement — ou appuyez longuement puis glissez pour n’en prendre qu’une partie.',
+  de: 'Ein Fenster antippen, um es ganz zu buchen — oder lange drücken und ziehen, um nur einen Teil zu wählen.',
+  es: 'Toca una franja para reservarla entera — o mantén pulsado y arrastra para elegir solo una parte.',
+  it: 'Tocca una fascia per prenotarla tutta — oppure tieni premuto e trascina per sceglierne solo una parte.',
+  pt: 'Toque num período para reservá-lo inteiro — ou mantenha premido e arraste para escolher só uma parte.',
+  nl: 'Tik op een tijdvak om het hele te boeken — of houd ingedrukt en sleep om een deel te kiezen.',
+  eo: 'Tuŝu fakon por rezervi ĝin tute — aŭ premu longe kaj trenu por elekti nur parton.',
+};
+const I18N = {
+  en: { pageTitle:'Scheduleur', legend1:'Count column (right) = people reserved',
+    legend2:'tap it for names · drag on the timeline to add yourself · several reservations are allowed', stats:'Stats', reservations:'Reservations',
+    noRes:'No reservations yet.', reserve:'Reserve', cancel:'Cancel', phName:'Your name', delete:'Delete',
+    mostAtOnce:'Most people at once:', during:'during', thSlot:'Slot', thSelected:'Selected', thFull:'Full',
+    untitled:'Untitled slot', couldNotLoad:'Could not load event', couldNotReach:'Could not reach server',
+    checkLink:'— check the link.', enterName:'Enter your name.', failed:'Failed.', day:'Day',
+    evTitle:'Reservation event', by:'by' },
+  fr: { pageTitle:'Scheduleur', legend1:'Colonne de droite = personnes ayant réservé',
+    legend2:'touchez-la pour les noms · glissez sur la frise pour vous ajouter · plusieurs réservations sont possibles', stats:'Statistiques', reservations:'Réservations',
+    noRes:'Aucune réservation pour l’instant.', reserve:'Réserver', cancel:'Annuler', phName:'Votre nom', delete:'Supprimer',
+    mostAtOnce:'Maximum de personnes en même temps :', during:'pendant', thSlot:'Créneau', thSelected:'Sélections', thFull:'Complet',
+    untitled:'Créneau sans nom', couldNotLoad:'Impossible de charger l’événement', couldNotReach:'Serveur injoignable',
+    checkLink:'— vérifiez le lien.', enterName:'Saisissez votre nom.', failed:'Échec.', day:'Jour',
+    evTitle:'Événement de réservation', by:'par' },
+  de: { pageTitle:'Scheduleur', legend1:'Rechte Spalte = Personen mit Reservierung',
+    legend2:'antippen für Namen · auf der Leiste ziehen, um sich einzutragen · mehrere Reservierungen sind möglich', stats:'Statistik', reservations:'Reservierungen',
+    noRes:'Noch keine Reservierungen.', reserve:'Reservieren', cancel:'Abbrechen', phName:'Ihr Name', delete:'Löschen',
+    mostAtOnce:'Meiste Personen gleichzeitig:', during:'während', thSlot:'Zeitfenster', thSelected:'Auswahl', thFull:'Voll',
+    untitled:'Unbenanntes Zeitfenster', couldNotLoad:'Termin konnte nicht geladen werden', couldNotReach:'Server nicht erreichbar',
+    checkLink:'— bitte Link prüfen.', enterName:'Bitte Namen eingeben.', failed:'Fehlgeschlagen.', day:'Tag',
+    evTitle:'Reservierungstermin', by:'von' },
+  es: { pageTitle:'Scheduleur', legend1:'Columna derecha = personas que reservaron',
+    legend2:'tócala para ver los nombres · arrastra en la línea para apuntarte · se permiten varias reservas', stats:'Estadísticas', reservations:'Reservas',
+    noRes:'Aún no hay reservas.', reserve:'Reservar', cancel:'Cancelar', phName:'Tu nombre', delete:'Eliminar',
+    mostAtOnce:'Máximo de personas a la vez:', during:'durante', thSlot:'Franja', thSelected:'Selecciones', thFull:'Completa',
+    untitled:'Franja sin nombre', couldNotLoad:'No se pudo cargar el evento', couldNotReach:'No se pudo conectar al servidor',
+    checkLink:'— comprueba el enlace.', enterName:'Escribe tu nombre.', failed:'Error.', day:'Día',
+    evTitle:'Evento de reserva', by:'por' },
+  it: { pageTitle:'Scheduleur', legend1:'Colonna a destra = persone che hanno prenotato',
+    legend2:'toccala per i nomi · trascina sulla linea per aggiungerti · sono consentite più prenotazioni', stats:'Statistiche', reservations:'Prenotazioni',
+    noRes:'Ancora nessuna prenotazione.', reserve:'Prenota', cancel:'Annulla', phName:'Il tuo nome', delete:'Elimina',
+    mostAtOnce:'Massimo di persone contemporaneamente:', during:'durante', thSlot:'Fascia', thSelected:'Selezioni', thFull:'Intera',
+    untitled:'Fascia senza nome', couldNotLoad:'Impossibile caricare l’evento', couldNotReach:'Server irraggiungibile',
+    checkLink:'— controlla il link.', enterName:'Inserisci il tuo nome.', failed:'Operazione non riuscita.', day:'Giorno',
+    evTitle:'Evento di prenotazione', by:'di' },
+  pt: { pageTitle:'Scheduleur', legend1:'Coluna à direita = pessoas que reservaram',
+    legend2:'toque para ver os nomes · arraste na linha para se juntar · são permitidas várias reservas', stats:'Estatísticas', reservations:'Reservas',
+    noRes:'Ainda sem reservas.', reserve:'Reservar', cancel:'Cancelar', phName:'O seu nome', delete:'Eliminar',
+    mostAtOnce:'Máximo de pessoas ao mesmo tempo:', during:'durante', thSlot:'Período', thSelected:'Seleções', thFull:'Completo',
+    untitled:'Período sem nome', couldNotLoad:'Não foi possível carregar o evento', couldNotReach:'Servidor inacessível',
+    checkLink:'— verifique a ligação.', enterName:'Introduza o seu nome.', failed:'Falhou.', day:'Dia',
+    evTitle:'Evento de reserva', by:'por' },
+  nl: { pageTitle:'Scheduleur', legend1:'Rechterkolom = personen die reserveerden',
+    legend2:'tik erop voor namen · sleep op de tijdlijn om jezelf toe te voegen · meerdere reserveringen zijn mogelijk', stats:'Statistieken', reservations:'Reserveringen',
+    noRes:'Nog geen reserveringen.', reserve:'Reserveren', cancel:'Annuleren', phName:'Je naam', delete:'Verwijderen',
+    mostAtOnce:'Meeste personen tegelijk:', during:'tijdens', thSlot:'Tijdvak', thSelected:'Selecties', thFull:'Volledig',
+    untitled:'Naamloos tijdvak', couldNotLoad:'Kan afspraak niet laden', couldNotReach:'Server niet bereikbaar',
+    checkLink:'— controleer de link.', enterName:'Voer je naam in.', failed:'Mislukt.', day:'Dag',
+    evTitle:'Reserveringsevenement', by:'door' },
+  eo: { pageTitle:'Scheduleur', legend1:'Dekstra kolumno = homoj kiuj rezervis',
+    legend2:'tuŝu ĝin por nomoj · trenu sur la tempolinio por aldoni vin · pluraj rezervoj eblas', stats:'Statistiko', reservations:'Rezervoj',
+    noRes:'Ankoraŭ neniu rezervo.', reserve:'Rezervi', cancel:'Nuligi', phName:'Via nomo', delete:'Forigi',
+    mostAtOnce:'Plej multe da homoj samtempe:', during:'dum', thSlot:'Fako', thSelected:'Elektoj', thFull:'Plena',
+    untitled:'Sennoma fako', couldNotLoad:'Ne eblis ŝargi la eventon', couldNotReach:'Ne eblis atingi la servilon',
+    checkLink:'— kontrolu la ligilon.', enterName:'Enigu vian nomon.', failed:'Malsukcesis.', day:'Tago',
+    evTitle:'Rezerva evento', by:'de' },
+};
+
+function pickLang() {
+  const saved = localStorage.getItem('lang');
+  if (saved && I18N[saved]) return saved;
+  for (const l of (navigator.languages || [navigator.language || 'en'])) {
+    const base = String(l).toLowerCase().split('-')[0];
+    if (I18N[base]) return base;
+  }
+  return 'en';
+}
+let lang = pickLang();
+const t = k => (I18N[lang] && I18N[lang][k]) || I18N.en[k] || k;
+
+const SHARE = {
+  en: { btn: 'Share', title: 'Share this event', copy: 'Copy', copied: 'Copied!' },
+  fr: { btn: 'Partager', title: 'Partager cet événement', copy: 'Copier', copied: 'Copié !' },
+  de: { btn: 'Teilen', title: 'Termin teilen', copy: 'Kopieren', copied: 'Kopiert!' },
+  es: { btn: 'Compartir', title: 'Compartir el evento', copy: 'Copiar', copied: '¡Copiado!' },
+  it: { btn: 'Condividi', title: 'Condividi l’evento', copy: 'Copia', copied: 'Copiato!' },
+  pt: { btn: 'Partilhar', title: 'Partilhar o evento', copy: 'Copiar', copied: 'Copiado!' },
+  nl: { btn: 'Delen', title: 'Evenement delen', copy: 'Kopiëren', copied: 'Gekopieerd!' },
+  eo: { btn: 'Kunhavigi', title: 'Kunhavigi la eventon', copy: 'Kopii', copied: 'Kopiite!' },
+};
+
+function applyStatic() {
+  document.documentElement.lang = lang;
+  document.querySelectorAll('[data-i18n]').forEach(el => { el.textContent = t(el.dataset.i18n); });
+  document.querySelectorAll('[data-i18n-ph]').forEach(el => { el.placeholder = t(el.dataset.i18nPh); });
+  $('#splitHint').textContent = SPLITHINT[lang] || SPLITHINT.en;
+  const sh = SHARE[lang] || SHARE.en;
+  $('#shareBtnText').textContent = sh.btn;
+  $('#shareTitle').textContent = sh.title;
+  $('#shareCopy').textContent = sh.copy;
+}
+
+// --- share dialog: copyable link + QR code ---
+$('#shareBtn').onclick = () => {
+  const url = BASE + '/e/' + TOKEN;
+  $('#shareUrl').value = url;
+  $('#shareQr').src = '/qr?data=' + encodeURIComponent(url);
+  $('#shareModal').hidden = false;
+};
+$('#shareClose').onclick = () => { $('#shareModal').hidden = true; };
+$('#shareModal').onclick = (e) => { if (e.target === $('#shareModal')) $('#shareModal').hidden = true; };
+$('#shareCopy').onclick = async () => {
+  const url = $('#shareUrl').value;
+  try { await navigator.clipboard.writeText(url); }
+  catch { $('#shareUrl').select(); document.execCommand('copy'); }
+  const sh = SHARE[lang] || SHARE.en;
+  $('#shareCopy').textContent = sh.copied;
+  setTimeout(() => { $('#shareCopy').textContent = sh.copy; }, 1500);
+};
+
+const langSel = $('#lang');
+for (const [code, name] of Object.entries(LANGS)) {
+  const o = document.createElement('option'); o.value = code; o.textContent = name; langSel.appendChild(o);
+}
+langSel.value = lang;
+const setFlag = () => { $('#flag').textContent = FLAGS[lang] || '🏳️'; };
+setFlag();
+langSel.onchange = () => {
+  lang = langSel.value; localStorage.setItem('lang', lang);
+  setFlag();
+  applyStatic();
+  if (ev) { paintHeader(); render(); }
+};
+applyStatic();
+
+let ev = null;
+let byDay = {};        // day -> slots[]  (for day iteration / stats)
+let lanesByDay = {};   // day -> [ lane ], lane = { slots, winOf:{minute:slot}, gs, ge }
+let sel = null;        // { day, lane, start, end } in minutes
+let dragging = false, anchor = null, dragDay = 0, dragLane = 0, runStart = 0, runEnd = 0;
+
+// Date label for a 0-based day offset, e.g. "Mon, Jul 6".
+function dayDate(d) {
+  const dt = new Date(ev.date + 'T00:00');
+  dt.setDate(dt.getDate() + d);
+  return dt.toLocaleDateString(lang, { weekday: 'short', month: 'short', day: 'numeric' });
+}
+const dayName = d => (ev.days > 1 ? `${t('day')} ${d + 1} · ` : '') + dayDate(d);
+
+function paintHeader() {
+  $('#title').textContent = ev.title || t('evTitle');
+  $('#meta').textContent = `${dayDate(0)}` + (ev.days > 1 ? `–${dayDate(ev.days - 1)}` : '')
+    + ` · ${ev.timezone}` + (ev.owner_name ? ` · ${t('by')} ${ev.owner_name}` : '');
+}
+
+async function load() {
+  let res;
+  try { res = await fetch('/api/events/' + TOKEN); }
+  catch (e) { $('#title').textContent = t('couldNotReach'); $('#meta').textContent = String(e); return; }
+  if (!res.ok) {
+    let msg = 'HTTP ' + res.status;
+    try { msg = (await res.json()).error || msg; } catch {}
+    $('#title').textContent = t('couldNotLoad');
+    $('#meta').textContent = msg + ' ' + t('checkLink');
+    return;
+  }
+  ev = await res.json();
+  ev.days = ev.days || 1;
+  ev.availability.forEach(w => { w.day = w.day || 0; w.lane = w.lane || 0; }); // legacy → day/lane 0
+  ev.reservations.forEach(r => { r.day = r.day || 0; r.lane = r.lane || 0; });
+  paintHeader();
+
+  // Group slots by day, and within a day by lane (parallel columns).
+  byDay = {}; lanesByDay = {};
+  ev.availability.forEach(w => {
+    (byDay[w.day] = byDay[w.day] || []).push(w);
+    const lanes = (lanesByDay[w.day] = lanesByDay[w.day] || []);
+    const lane = (lanes[w.lane] = lanes[w.lane] || { slots: [], winOf: {}, gs: Infinity, ge: -Infinity });
+    lane.slots.push(w);
+    for (let t = w.start; t < w.end; t += STEP) lane.winOf[t] = w;
+    lane.gs = Math.min(lane.gs, w.start); lane.ge = Math.max(lane.ge, w.end);
+  });
+  for (const d in lanesByDay)
+    for (const lane of lanesByDay[d]) if (lane) lane.slots.sort((a, b) => a.start - b.start);
+  render();
+}
+
+// Reservation count per cell, keyed "day:lane:minute".
+function counts() {
+  const c = {};
+  for (const r of ev.reservations)
+    for (let t = r.start_min; t < r.end_min; t += STEP)
+      c[`${r.day}:${r.lane}:${t}`] = (c[`${r.day}:${r.lane}:${t}`] || 0) + 1;
+  return c;
+}
+
+function render() {
+  const tl = $('#timeline');
+  tl.innerHTML = '';
+  const c = counts();
+  const max = Math.max(1, ...Object.values(c));
+
+  for (let d = 0; d < ev.days; d++) {
+    const lanes = lanesByDay[d];
+    if (!lanes || !lanes.some(Boolean)) continue;     // skip days with no slots
+
+    // Day-wide time range = union of every lane's slots, so all columns share one axis.
+    let gs = Infinity, ge = -Infinity;
+    lanes.forEach(l => { if (l) { gs = Math.min(gs, l.gs); ge = Math.max(ge, l.ge); } });
+    const laneIdx = lanes.map((l, i) => (l ? i : -1)).filter(i => i >= 0);
+
+    const col = document.createElement('div');
+    col.className = 'daycol';
+    col.style.width = `calc(3.4rem + ${laneIdx.length} * 10.5rem + ${laneIdx.length + 2}px)`;
+
+    const head = document.createElement('div');
+    head.className = 'dayhead';                        // sticks to the top of the scroll area
+    head.textContent = dayName(d);
+    col.appendChild(head);
+
+    const grid = document.createElement('div');
+    grid.className = 'daygrid';
+
+    // shared time column
+    const timecol = document.createElement('div');
+    timecol.className = 'timecol';
+    for (let tt = gs; tt < ge; tt += STEP) {
+      const cell = document.createElement('div');
+      cell.className = 'tcell' + (tt % 60 === 0 ? ' hourline' : '');
+      cell.textContent = (tt % 15 === 0) ? fmt(tt) : '';
+      timecol.appendChild(cell);
+    }
+    grid.appendChild(timecol);
+
+    // one column per lane, on the same rows → parallel slots line up by time
+    for (const L of laneIdx) {
+      const lane = lanes[L];
+      const lanecol = document.createElement('div');
+      lanecol.className = 'lanecol';
+      let prevCount = -1;
+      for (let tt = gs; tt < ge; tt += STEP) {
+        const w = lane.winOf[tt];                      // slot at this minute, or undefined (gap)
+        const row = document.createElement('div');
+        row.className = 'lrow';
+
+        if (w !== undefined) {
+          const isStart = tt === w.start, isEnd = tt + STEP === w.end;
+          const inSel = sel && sel.day === d && sel.lane === L && tt >= sel.start && tt < sel.end;
+          const frame = (isStart ? ' slot-start' : '') + (isEnd ? ' slot-end' : '');
+
+          const track = document.createElement('div');
+          track.className = 'track avail' + frame + (inSel ? ' sel-fill' : '');
+          track.dataset.day = d; track.dataset.lane = L; track.dataset.min = tt;
+          track.dataset.sstart = w.start; track.dataset.send = w.end;   // slot bounds, for a tap
+          if (isStart) {
+            const lbl = document.createElement('div');
+            lbl.className = 'slotlabel'; lbl.textContent = w.name || t('untitled');
+            track.appendChild(lbl);
+          }
+          row.appendChild(track);
+        } else {
+          const track = document.createElement('div');
+          track.className = 'track gap';
+          row.appendChild(track);
+        }
+
+        const heat = document.createElement('div');
+        heat.className = 'heat';
+        const cnt = (w !== undefined) ? (c[`${d}:${L}:${tt}`] || 0) : 0;
+        if (cnt > 0) {
+          const a = 0.2 + 0.8 * (cnt / max);
+          heat.style.background = `rgba(37,99,235,${a.toFixed(2)})`;
+          const who = ev.reservations.filter(r => r.day === d && r.lane === L && r.start_min <= tt && r.end_min > tt).map(r => r.who);
+          heat.title = `${fmt(tt)}–${fmt(tt + STEP)} · ${who.join(', ')}`;
+          heat.classList.add('has');
+          heat.dataset.day = d; heat.dataset.lane = L; heat.dataset.min = tt;
+          if (cnt !== prevCount) {
+            const n = document.createElement('div');
+            n.className = 'n'; n.textContent = cnt;
+            heat.appendChild(n);
+          }
+        }
+        prevCount = (w !== undefined) ? cnt : -1;
+
+        row.appendChild(heat);
+        lanecol.appendChild(row);
+      }
+      grid.appendChild(lanecol);
+    }
+    col.appendChild(grid);
+    tl.appendChild(col);
+  }
+  renderList();
+  renderStats();
+}
+
+function renderStats() {
+  const box = $('#stats');
+  if (!ev.reservations.length) { box.innerHTML = '<div class="hint"></div>'; box.firstChild.textContent = t('noRes'); return; }
+
+  // Per-slot: how many reservations overlap it (partial) vs cover it entirely (full).
+  const slots = ev.availability.map(s => {
+    let partial = 0, full = 0;
+    for (const r of ev.reservations) {
+      if (r.day !== s.day || r.lane !== s.lane) continue;
+      if (r.start_min < s.end && r.end_min > s.start) partial++;
+      if (r.start_min <= s.start && r.end_min >= s.end) full++;
+    }
+    return { s, partial, full };
+  }).filter(x => x.partial > 0)
+    .sort((a, b) => b.partial - a.partial || b.full - a.full);
+
+  // Peak: the maximum simultaneous count in any lane, and the merged range(s) reaching it.
+  const c = counts();                                  // keyed "day:lane:min"
+  let max = 0;
+  for (const k in c) if (c[k] > max) max = c[k];
+  const peaks = [];
+  for (let d = 0; d < ev.days; d++) {
+    const lanes = lanesByDay[d]; if (!lanes) continue;
+    lanes.forEach((lane, L) => {
+      if (!lane) return;
+      let runStart = null;
+      for (let tt = lane.gs; tt <= lane.ge; tt += STEP) {
+        const atMax = tt < lane.ge && c[`${d}:${L}:${tt}`] === max && max > 0;
+        if (atMax && runStart === null) runStart = tt;
+        if (!atMax && runStart !== null) { peaks.push({ d, L, start: runStart, end: tt }); runStart = null; }
+      }
+    });
+  }
+  const slotAt = (d, L, tt) => lanesByDay[d][L].slots.find(s => s.start <= tt && s.end > tt);
+  const slotName = x => (ev.days > 1 ? dayName(x.s.day) + ' · ' : '') + (x.s.name || t('untitled'));
+  const peakStr = peaks.map(p => {
+    const s = slotAt(p.d, p.L, p.start);
+    return (ev.days > 1 ? dayName(p.d) + ' ' : '') + `${fmt(p.start)}–${fmt(p.end)}` + (s && s.name ? ` (${s.name})` : '');
+  }).join(', ');
+
+  box.innerHTML =
+    `<div class="peak">${t('mostAtOnce')} <b>${max}</b>` +
+    (peakStr ? ` — ${t('during')} ${peakStr}` : '') + `</div>` +
+    `<table><thead><tr>
+       <th class="thslot"></th><th class="num thsel"></th><th class="num thfull"></th>
+     </tr></thead><tbody>` +
+    slots.map((x, i) =>
+      `<tr class="${i === 0 ? 'top' : ''}"><td class="slotcell"></td><td class="num">${x.partial}</td><td class="num">${x.full}</td></tr>`
+    ).join('') +
+    `</tbody></table>`;
+  box.querySelector('.thslot').textContent = t('thSlot');
+  box.querySelector('.thsel').textContent = t('thSelected');
+  box.querySelector('.thfull').textContent = t('thFull');
+  // fill slot names via textContent (user-provided) to avoid HTML injection
+  box.querySelectorAll('.slotcell').forEach((td, i) => { td.textContent = slotName(slots[i]); });
+}
+
+function renderList() {
+  const ul = $('#list');
+  ul.innerHTML = '';
+  if (!ev.reservations.length) { const li = document.createElement('li'); li.className = 'when'; li.textContent = t('noRes'); ul.appendChild(li); return; }
+  let lastDay = -1;
+  for (const r of ev.reservations) {   // already sorted by day, start_min
+    if (ev.days > 1 && r.day !== lastDay) {
+      lastDay = r.day;
+      const h = document.createElement('li');
+      h.className = 'when'; h.style.fontWeight = '700'; h.textContent = dayName(r.day);
+      ul.appendChild(h);
+    }
+    const li = document.createElement('li');
+    const who = document.createElement('span'); who.className = 'who'; who.textContent = r.who;
+    const when = document.createElement('span'); when.className = 'when';
+    when.textContent = `${fmt(r.start_min)}–${fmt(r.end_min)}`;
+    li.append(who, when);
+    if (mine[r.id]) {
+      const del = document.createElement('button');
+      del.textContent = t('delete');
+      del.onclick = () => remove(r.id);
+      li.append(del);
+    }
+    ul.appendChild(li);
+  }
+}
+
+// --- drag selection: within one day, spanning its contiguous available run ---
+function cellAt(x, y) {
+  const el = document.elementFromPoint(x, y);
+  return el && el.classList && el.classList.contains('track') ? el : null;
+}
+
+// Maximal run of back-to-back available minutes containing `t` on day `d`, lane `L`.
+function availRun(d, L, t) {
+  const wo = lanesByDay[d][L].winOf;
+  let s = t; while (wo[s - STEP] !== undefined) s -= STEP;
+  let e = t + STEP; while (wo[e] !== undefined) e += STEP;
+  return [s, e];
+}
+
+// Slot names a range on day `d`, lane `L` touches, for the panel label.
+function slotsInRange(d, L, a, b) {
+  return lanesByDay[d][L].slots.filter(w => w.start < b && w.end > a).map(w => w.name || t('untitled'));
+}
+
+function updateSel(cur) {
+  let a = Math.min(anchor, cur), b = Math.max(anchor, cur) + STEP;
+  a = Math.max(a, runStart); b = Math.min(b, runEnd);
+  sel = { day: dragDay, lane: dragLane, start: a, end: b };
+  render();
+}
+function showReserve() {
+  const names = slotsInRange(sel.day, sel.lane, sel.start, sel.end).join(', ');
+  const dayPrefix = ev.days > 1 ? `${dayName(sel.day)} · ` : '';
+  $('#selLabel').textContent = `${t('reserve')} ${dayPrefix}${fmt(sel.start)}–${fmt(sel.end)}` + (names ? ` · ${names}` : '');
+  $('#panel').classList.add('show');
+}
+
+// Interaction over a slot:
+//   • a plain tap books the whole slot;
+//   • a plain drag scrolls (pans the timeline, chaining to the page at its edges);
+//   • a press-and-hold, then drag, selects a partial range at 5-min granularity.
+const HOLD_MS = 350, MOVE_TOL = 8;
+let down = null, holdTimer = 0, granular = false, scrolling = false, lastX = 0, lastY = 0;
+
+function onDown(e) {
+  const el = e.target.closest ? e.target.closest('.track') : null;
+  if (!el || !el.classList.contains('avail')) return;
+  dragDay = +el.dataset.day; dragLane = +el.dataset.lane;
+  const p = e.touches ? e.touches[0] : e;
+  down = { min: +el.dataset.min, sstart: +el.dataset.sstart, send: +el.dataset.send, x: p.clientX, y: p.clientY };
+  lastX = p.clientX; lastY = p.clientY;
+  granular = false; scrolling = false;
+  clearTimeout(holdTimer);
+  holdTimer = setTimeout(() => {                     // held still → granularity mode
+    granular = true; dragging = true;
+    anchor = down.min;
+    [runStart, runEnd] = availRun(dragDay, dragLane, down.min);
+    updateSel(down.min);
+  }, HOLD_MS);
+}
+function onMove(e) {
+  if (!down) return;
+  const p = e.touches ? e.touches[0] : e;
+  if (granular) {                                    // extend the partial selection
+    const el = cellAt(p.clientX, p.clientY);
+    if (el && +el.dataset.day === dragDay && +el.dataset.lane === dragLane) updateSel(+el.dataset.min);
+    e.preventDefault();
+  } else {
+    if (!scrolling && (Math.abs(p.clientX - down.x) > MOVE_TOL || Math.abs(p.clientY - down.y) > MOVE_TOL)) {
+      scrolling = true; clearTimeout(holdTimer);     // moved before holding → it's a scroll gesture
+    }
+    if (scrolling) {                                 // pan the timeline; spill to the page vertically
+      const tl = $('#timeline');
+      tl.scrollLeft += lastX - p.clientX;
+      const dy = lastY - p.clientY, before = tl.scrollTop;
+      tl.scrollTop += dy;
+      const remain = dy - (tl.scrollTop - before);
+      if (remain) window.scrollBy(0, remain);
+      e.preventDefault();
+    }
+  }
+  lastX = p.clientX; lastY = p.clientY;
+}
+function onUp() {
+  if (!down) return;
+  clearTimeout(holdTimer);
+  if (granular) {
+    dragging = false;
+    if (sel && sel.end > sel.start) showReserve();
+  } else if (!scrolling) {                           // simple tap → book the whole slot
+    sel = { day: dragDay, lane: dragLane, start: down.sstart, end: down.send };
+    render(); showReserve();
+  }
+  down = null; granular = false; scrolling = false;
+}
+
+$('#timeline').addEventListener('pointerdown', onDown);
+window.addEventListener('pointermove', onMove, { passive: false });
+window.addEventListener('pointerup', onUp);
+
+// --- tap the count column to see who reserved that cell (touch has no hover) ---
+function showPop(el) {
+  const d = +el.dataset.day, L = +el.dataset.lane, t = +el.dataset.min;
+  const who = ev.reservations.filter(r => r.day === d && r.lane === L && r.start_min <= t && r.end_min > t).map(r => r.who);
+  const pop = $('#pop');
+  const when = (ev.days > 1 ? dayName(d) + ' · ' : '') + `${fmt(t)}–${fmt(t + STEP)} · ${who.length}`;
+  pop.innerHTML = '<div class="t"></div><div class="names"></div>';
+  pop.querySelector('.t').textContent = when;
+  pop.querySelector('.names').textContent = who.join(', ');   // textContent: names are user input
+  pop.classList.add('show');
+  const r = el.getBoundingClientRect();
+  const pw = pop.offsetWidth, ph = pop.offsetHeight;
+  let left = r.left - pw - 8;                 // prefer the left of the column…
+  if (left < 8) left = r.right + 8;           // …otherwise its right
+  left = Math.max(8, Math.min(left, window.innerWidth - pw - 8));
+  let top = Math.max(8, Math.min(r.top + r.height / 2 - ph / 2, window.innerHeight - ph - 8));
+  pop.style.left = left + 'px';
+  pop.style.top = top + 'px';
+}
+const hidePop = () => $('#pop').classList.remove('show');
+
+$('#timeline').addEventListener('click', (e) => {
+  const el = e.target.closest ? e.target.closest('.heat.has') : null;
+  if (el) { showPop(el); e.stopPropagation(); } else hidePop();
+});
+document.addEventListener('click', (e) => { if (!(e.target.closest && e.target.closest('#pop'))) hidePop(); });
+window.addEventListener('resize', hidePop);
+$('#timeline').addEventListener('scroll', hidePop);
+
+$('#cancelBtn').onclick = () => { sel = null; $('#panel').classList.remove('show'); render(); };
+
+$('#goBtn').onclick = async () => {
+  $('#err').textContent = '';
+  const who = $('#who').value.trim();
+  if (!who) { $('#err').textContent = t('enterName'); return; }
+  const res = await fetch('/api/events/' + TOKEN + '/reservations', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ who, day: sel.day, lane: sel.lane, start_min: sel.start, end_min: sel.end }),
+  });
+  const data = await res.json();
+  if (!res.ok) { $('#err').textContent = data.error || t('failed'); return; }
+  mine[data.id] = data.edit_token;
+  localStorage.setItem('res:' + TOKEN, JSON.stringify(mine));
+  sel = null; $('#panel').classList.remove('show');
+  await load();
+};
+
+async function remove(id) {
+  const res = await fetch(`/api/events/${TOKEN}/reservations/${id}?edit_token=${mine[id]}`, { method: 'DELETE' });
+  if (res.ok) { delete mine[id]; localStorage.setItem('res:' + TOKEN, JSON.stringify(mine)); await load(); }
+}
+
+load();
+</script>
+</body>
+</html>

@@ -1,0 +1,308 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title data-i18n="docTitle">Scheduleur</title>
+<style>
+  :root { color-scheme: light dark; }
+  * { box-sizing: border-box; }
+  body {
+    font: 16px/1.5 system-ui, sans-serif;
+    margin: 0; padding: 1.25rem;
+    max-width: 34rem; margin-inline: auto;
+  }
+  .langbar { display: flex; align-items: center; justify-content: flex-end; gap: .4rem; margin-bottom: .5rem; }
+  .langbar .flag { font-size: 1.25rem; line-height: 1; }
+  .langbar select { font: inherit; padding: .3rem .5rem; border: 1px solid #8886; border-radius: .5rem; background: Canvas; color: CanvasText; }
+  h1 { font-size: 1.4rem; margin: .2rem 0 1rem; }
+  label { display: block; font-weight: 600; margin: 1rem 0 .3rem; }
+  input, button, select {
+    font: inherit; width: 100%; padding: .6rem .7rem;
+    border: 1px solid #8886; border-radius: .5rem; background: Canvas; color: CanvasText;
+  }
+  .win { border: 1px solid #8886; border-radius: .5rem; padding: .6rem; margin-bottom: .6rem; }
+  .win .name { margin-bottom: .5rem; }
+  .row { display: flex; gap: .5rem; align-items: center; }
+  .row input, .row select { width: auto; flex: 1; min-width: 0; }
+  .row span { color: #888; }
+  .win-del { width: auto; flex: 0 0 auto; padding: .5rem .7rem; }
+  button.primary { margin-top: 1.4rem; background: #2563eb; color: #fff; border: none; font-weight: 600; cursor: pointer; }
+  button.link { background: none; border: 1px dashed #8888; cursor: pointer; margin-top: .3rem; }
+  .hint { color: #888; font-size: .85rem; margin-top: .2rem; }
+  #result { margin-top: 1.5rem; padding: 1rem; border: 1px solid #8886; border-radius: .6rem; display: none; }
+  #result a { word-break: break-all; }
+  .err { color: #dc2626; margin-top: .8rem; }
+</style>
+</head>
+<body>
+<div class="langbar"><span id="flag" class="flag"></span><select id="lang" aria-label="Language"></select></div>
+<h1 data-i18n="h1">Create a reservation event</h1>
+
+<form id="f">
+  <label data-i18n="lblTitle">Title</label>
+  <input id="title" data-i18n-ph="phTitle">
+
+  <label data-i18n="lblOwner">Your name</label>
+  <input id="owner" data-i18n-ph="phOwner">
+
+  <label data-i18n="lblStart">Start date</label>
+  <input id="date" type="date" required>
+
+  <label data-i18n="lblDays">Number of days <span class="hint" data-i18n="hintDays">(1–7)</span></label>
+  <input id="days" type="number" min="1" max="7" value="1" required>
+
+  <label data-i18n="lblTz">Timezone</label>
+  <input id="tz" required>
+
+  <label><span data-i18n="lblSlots">Time slots</span> <span class="hint" data-i18n="hintSlots">(name each one; 5-min steps)</span></label>
+  <div id="windows"></div>
+  <button type="button" class="link" id="addWin" data-i18n="addSlot">+ add slot</button>
+
+  <button type="submit" class="primary" data-i18n="create">Create link</button>
+  <div id="err" class="err"></div>
+</form>
+
+<div id="result">
+  <strong data-i18n="shareIntro">Share this link with people to reserve:</strong>
+  <p><a id="shareLink" href="#"></a></p>
+  <strong data-i18n="manageIntro">Keep this private link to manage the event:</strong>
+  <p><a id="ownerLink" href="#"></a></p>
+</div>
+
+<script>
+const $ = s => document.querySelector(s);
+
+const LANGS = { en:'English', fr:'Français', de:'Deutsch', es:'Español', it:'Italiano', pt:'Português', nl:'Nederlands', eo:'Esperanto' };
+const FLAGS = { en:'🇬🇧', fr:'🇫🇷', de:'🇩🇪', es:'🇪🇸', it:'🇮🇹', pt:'🇵🇹', nl:'🇳🇱', eo:'🇪🇺' };
+const I18N = {
+  en: { docTitle:'Scheduleur — create an event', h1:'Create a reservation event', lblTitle:'Title',
+    phTitle:'e.g. Project review — pick your slot', lblOwner:'Your name', phOwner:'Creator name',
+    lblStart:'Start date', lblDays:'Number of days', hintDays:'(1–7)', lblTz:'Timezone',
+    lblSlots:'Time slots', hintSlots:'(name each one; 5-min steps)', addSlot:'+ add slot', create:'Create link',
+    errSlot:'Add at least one valid slot.', errGeneric:'Something went wrong.',
+    shareIntro:'Share this link with people to reserve:', manageIntro:'Keep this private link to manage the event:',
+    ownerToken:'owner token', phSlotName:'Slot name (e.g. Kickoff)', to:'to', day:'Day' },
+  fr: { docTitle:'Scheduleur — créer un événement', h1:'Créer un événement de réservation', lblTitle:'Titre',
+    phTitle:'ex. Revue de projet — choisissez votre créneau', lblOwner:'Votre nom', phOwner:'Nom du créateur',
+    lblStart:'Date de début', lblDays:'Nombre de jours', hintDays:'(1 à 7)', lblTz:'Fuseau horaire',
+    lblSlots:'Créneaux', hintSlots:'(nommez chacun ; pas de 5 min)', addSlot:'+ ajouter un créneau', create:'Créer le lien',
+    errSlot:'Ajoutez au moins un créneau valide.', errGeneric:'Une erreur s’est produite.',
+    shareIntro:'Partagez ce lien pour permettre les réservations :', manageIntro:'Conservez ce lien privé pour gérer l’événement :',
+    ownerToken:'jeton propriétaire', phSlotName:'Nom du créneau (ex. Lancement)', to:'à', day:'Jour' },
+  de: { docTitle:'Scheduleur — Termin erstellen', h1:'Reservierungstermin erstellen', lblTitle:'Titel',
+    phTitle:'z. B. Projektbesprechung — Zeit wählen', lblOwner:'Ihr Name', phOwner:'Name des Erstellers',
+    lblStart:'Startdatum', lblDays:'Anzahl der Tage', hintDays:'(1–7)', lblTz:'Zeitzone',
+    lblSlots:'Zeitfenster', hintSlots:'(jedes benennen; 5-Minuten-Schritte)', addSlot:'+ Zeitfenster hinzufügen', create:'Link erstellen',
+    errSlot:'Fügen Sie mindestens ein gültiges Zeitfenster hinzu.', errGeneric:'Etwas ist schiefgelaufen.',
+    shareIntro:'Teilen Sie diesen Link zum Reservieren:', manageIntro:'Behalten Sie diesen privaten Link zur Verwaltung:',
+    ownerToken:'Eigentümer-Token', phSlotName:'Name des Zeitfensters (z. B. Auftakt)', to:'bis', day:'Tag' },
+  es: { docTitle:'Scheduleur — crear un evento', h1:'Crear un evento de reserva', lblTitle:'Título',
+    phTitle:'p. ej. Revisión del proyecto — elige tu franja', lblOwner:'Tu nombre', phOwner:'Nombre del creador',
+    lblStart:'Fecha de inicio', lblDays:'Número de días', hintDays:'(1–7)', lblTz:'Zona horaria',
+    lblSlots:'Franjas horarias', hintSlots:'(nombra cada una; pasos de 5 min)', addSlot:'+ añadir franja', create:'Crear enlace',
+    errSlot:'Añade al menos una franja válida.', errGeneric:'Algo salió mal.',
+    shareIntro:'Comparte este enlace para reservar:', manageIntro:'Guarda este enlace privado para gestionar el evento:',
+    ownerToken:'token del propietario', phSlotName:'Nombre de la franja (p. ej. Inicio)', to:'a', day:'Día' },
+  it: { docTitle:'Scheduleur — crea un evento', h1:'Crea un evento di prenotazione', lblTitle:'Titolo',
+    phTitle:'es. Revisione progetto — scegli la fascia', lblOwner:'Il tuo nome', phOwner:'Nome del creatore',
+    lblStart:'Data di inizio', lblDays:'Numero di giorni', hintDays:'(1–7)', lblTz:'Fuso orario',
+    lblSlots:'Fasce orarie', hintSlots:'(dai un nome a ciascuna; passi di 5 min)', addSlot:'+ aggiungi fascia', create:'Crea link',
+    errSlot:'Aggiungi almeno una fascia valida.', errGeneric:'Qualcosa è andato storto.',
+    shareIntro:'Condividi questo link per prenotare:', manageIntro:'Conserva questo link privato per gestire l’evento:',
+    ownerToken:'token proprietario', phSlotName:'Nome della fascia (es. Avvio)', to:'alle', day:'Giorno' },
+  pt: { docTitle:'Scheduleur — criar um evento', h1:'Criar um evento de reserva', lblTitle:'Título',
+    phTitle:'ex. Revisão do projeto — escolha o seu horário', lblOwner:'O seu nome', phOwner:'Nome do criador',
+    lblStart:'Data de início', lblDays:'Número de dias', hintDays:'(1–7)', lblTz:'Fuso horário',
+    lblSlots:'Períodos', hintSlots:'(dê um nome a cada um; passos de 5 min)', addSlot:'+ adicionar período', create:'Criar ligação',
+    errSlot:'Adicione pelo menos um período válido.', errGeneric:'Algo correu mal.',
+    shareIntro:'Partilhe esta ligação para reservar:', manageIntro:'Guarde esta ligação privada para gerir o evento:',
+    ownerToken:'token do proprietário', phSlotName:'Nome do período (ex. Arranque)', to:'às', day:'Dia' },
+  nl: { docTitle:'Scheduleur — een afspraak maken', h1:'Een reserveringsafspraak maken', lblTitle:'Titel',
+    phTitle:'bijv. Projectreview — kies je tijdvak', lblOwner:'Je naam', phOwner:'Naam maker',
+    lblStart:'Startdatum', lblDays:'Aantal dagen', hintDays:'(1–7)', lblTz:'Tijdzone',
+    lblSlots:'Tijdvakken', hintSlots:'(geef elk een naam; stappen van 5 min)', addSlot:'+ tijdvak toevoegen', create:'Link maken',
+    errSlot:'Voeg minstens één geldig tijdvak toe.', errGeneric:'Er is iets misgegaan.',
+    shareIntro:'Deel deze link om te reserveren:', manageIntro:'Bewaar deze privélink om het te beheren:',
+    ownerToken:'eigenaarstoken', phSlotName:'Naam tijdvak (bijv. Start)', to:'tot', day:'Dag' },
+  eo: { docTitle:'Scheduleur — krei eventon', h1:'Krei rezervan eventon', lblTitle:'Titolo',
+    phTitle:'ekz. Projekta revizio — elektu vian fakon', lblOwner:'Via nomo', phOwner:'Nomo de la kreinto',
+    lblStart:'Komenca dato', lblDays:'Nombro da tagoj', hintDays:'(1–7)', lblTz:'Horzono',
+    lblSlots:'Tempofakoj', hintSlots:'(nomu ĉiun; paŝoj de 5 min)', addSlot:'+ aldoni fakon', create:'Krei ligilon',
+    errSlot:'Aldonu almenaŭ unu validan fakon.', errGeneric:'Io misfunkciis.',
+    shareIntro:'Kunhavigu ĉi tiun ligilon por rezervi:', manageIntro:'Konservu ĉi tiun privatan ligilon por administri la eventon:',
+    ownerToken:'posedanta ĵetono', phSlotName:'Nomo de la fako (ekz. Komenco)', to:'ĝis', day:'Tago' },
+};
+
+function pickLang() {
+  const saved = localStorage.getItem('lang');
+  if (saved && I18N[saved]) return saved;
+  for (const l of (navigator.languages || [navigator.language || 'en'])) {
+    const base = String(l).toLowerCase().split('-')[0];
+    if (I18N[base]) return base;
+  }
+  return 'en';
+}
+let lang = pickLang();
+const t = k => (I18N[lang] && I18N[lang][k]) || I18N.en[k] || k;
+
+function applyStatic() {
+  document.documentElement.lang = lang;
+  document.querySelectorAll('[data-i18n]').forEach(el => { el.textContent = t(el.dataset.i18n); });
+  document.querySelectorAll('[data-i18n-ph]').forEach(el => { el.placeholder = t(el.dataset.i18nPh); });
+}
+
+// Language selector
+const langSel = $('#lang');
+for (const [code, name] of Object.entries(LANGS)) {
+  const o = document.createElement('option'); o.value = code; o.textContent = name; langSel.appendChild(o);
+}
+langSel.value = lang;
+const setFlag = () => { $('#flag').textContent = FLAGS[lang] || '🏳️'; };
+setFlag();
+langSel.onchange = () => {
+  lang = langSel.value; localStorage.setItem('lang', lang);
+  setFlag();
+  applyStatic();
+  document.querySelectorAll('#windows .name').forEach(n => n.placeholder = t('phSlotName'));
+  refreshAllDays();
+};
+
+// Sensible defaults
+$('#tz').value = Intl.DateTimeFormat().resolvedOptions().timeZone;
+$('#date').value = new Date().toISOString().slice(0, 10);
+
+// Always 24-hour "HH:MM" (1440 shows as 24:00 for an end-of-day boundary).
+const toHHMM = m => String((m / 60 | 0)).padStart(2, '0') + ':' + String(m % 60).padStart(2, '0');
+
+// A <select> of 5-minute times in 24-hour format; value is minutes-from-midnight.
+// Native time inputs render AM/PM in some locales, so we use our own dropdown.
+function timeOptions(selected, isEnd) {
+  const lo = isEnd ? 5 : 0, hi = isEnd ? 1440 : 1435;
+  let html = '';
+  for (let m = lo; m <= hi; m += 5) html += `<option value="${m}"${m === selected ? ' selected' : ''}>${toHHMM(m)}</option>`;
+  return html;
+}
+
+const numDays = () => Math.max(1, Math.min(7, +$('#days').value || 1));
+
+// Give each slot a lane so that slots overlapping in time on the same day land in
+// separate side-by-side columns (interval partitioning / greedy graph colouring).
+function assignLanes(slots) {
+  const byDay = {};
+  slots.forEach(s => (byDay[s.day] = byDay[s.day] || []).push(s));
+  for (const day in byDay) {
+    const arr = byDay[day].slice().sort((a, b) => a.start - b.start || a.end - b.end);
+    const laneEnd = [];                       // end time of the last slot placed in each lane
+    for (const s of arr) {
+      let placed = false;
+      for (let L = 0; L < laneEnd.length; L++) {
+        if (laneEnd[L] <= s.start) { s.lane = L; laneEnd[L] = s.end; placed = true; break; }
+      }
+      if (!placed) { s.lane = laneEnd.length; laneEnd.push(s.end); }
+    }
+  }
+}
+
+// "Day k · Mon Jul 6" for the given 0-based offset from the start date.
+function dayLabel(i) {
+  const d = new Date(($('#date').value || new Date().toISOString().slice(0, 10)) + 'T00:00');
+  d.setDate(d.getDate() + i);
+  const s = d.toLocaleDateString(lang, { weekday: 'short', month: 'short', day: 'numeric' });
+  return `${t('day')} ${i + 1} · ${s}`;
+}
+
+// Rebuild the Day <select> options of one slot, keeping its selection in range.
+function fillDays(sel) {
+  const keep = Math.min(+sel.value || 0, numDays() - 1);
+  sel.innerHTML = '';
+  for (let i = 0; i < numDays(); i++) {
+    const o = document.createElement('option');
+    o.value = i; o.textContent = dayLabel(i);
+    sel.appendChild(o);
+  }
+  sel.value = keep;
+}
+
+function refreshAllDays() {
+  document.querySelectorAll('#windows .day').forEach(fillDays);
+}
+$('#days').addEventListener('input', refreshAllDays);
+$('#date').addEventListener('input', refreshAllDays);
+
+function addWindow(name, from, to) {
+  const rows = document.querySelectorAll('#windows .win');
+  const prev = rows[rows.length - 1];
+  // New slot inherits the previous slot's day and starts where it ended (1h default).
+  const day = prev ? +prev.querySelector('.day').value : 0;
+  if (from === undefined) {
+    const startMin = prev ? +prev.querySelector('.to').value : 9 * 60;
+    from = startMin;
+    to = Math.min(startMin + 60, 1440);
+  }
+  const win = document.createElement('div');
+  win.className = 'win';
+  win.innerHTML =
+    `<div class="row">
+       <select class="day" style="flex:0 0 auto"></select>
+       <input class="name" style="flex:1" placeholder="" value="${name || ''}">
+     </div>
+     <div class="row">
+       <select class="from">${timeOptions(from, false)}</select>
+       <span>${t('to')}</span>
+       <select class="to">${timeOptions(to, true)}</select>
+       <button type="button" class="win-del">✕</button>
+     </div>`;
+  win.querySelector('.name').placeholder = t('phSlotName');
+  win.querySelector('.win-del').onclick = () => win.remove();
+  $('#windows').appendChild(win);
+  const sel = win.querySelector('.day');
+  fillDays(sel);
+  sel.value = day;
+}
+
+$('#f').onsubmit = async (e) => {
+  e.preventDefault();
+  $('#err').textContent = '';
+  const availability = [...document.querySelectorAll('#windows .win')].map(w => ({
+    name: w.querySelector('.name').value.trim(),
+    day: +w.querySelector('.day').value,
+    start: +w.querySelector('.from').value,
+    end: +w.querySelector('.to').value,
+  })).filter(w => w.end > w.start);
+
+  if (!availability.length) { $('#err').textContent = t('errSlot'); return; }
+  assignLanes(availability);   // parallel/overlapping slots → separate lanes
+
+  const payload = {
+    title: $('#title').value,
+    owner_name: $('#owner').value,
+    date: $('#date').value,
+    days: numDays(),
+    timezone: $('#tz').value,
+    availability,
+  };
+  const res = await fetch('/api/events', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  const data = await res.json();
+  if (!res.ok) { $('#err').textContent = data.error || t('errGeneric'); return; }
+
+  const base = '__PUBLIC_URL__' || location.origin;   // PUBLIC_URL env var, else the address bar
+  $('#shareLink').textContent = base + data.url;
+  $('#shareLink').href = base + data.url;
+  const manage = '/manage/' + data.owner_token;
+  $('#ownerLink').textContent = base + manage;
+  $('#ownerLink').href = base + manage;
+  $('#result').style.display = 'block';
+  $('#f').style.display = 'none';
+};
+
+// Initial paint
+applyStatic();
+addWindow('', 540, 600);
+$('#addWin').onclick = () => addWindow();
+</script>
+</body>
+</html>

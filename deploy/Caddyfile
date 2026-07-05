@@ -1,0 +1,13 @@
+# TLS termination + reverse proxy for scheduleur.
+# Replace example.com with your domain. Caddy obtains and renews a Let's Encrypt
+# certificate automatically, and sets X-Forwarded-For (used for rate limiting).
+#
+#   caddy run --config ./Caddyfile
+#
+example.com {
+    encode zstd gzip
+    reverse_proxy 127.0.0.1:8080
+}
+
+# The admin listener (127.0.0.1:8090) is intentionally NOT proxied. Reach it with an
+# SSH tunnel instead:   ssh -L 8090:127.0.0.1:8090 you@server   then open localhost:8090

@@ -1,0 +1,17 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(cargo --version)",
+      "Bash(rustc --version)",
+      "Bash(cc --version)",
+      "Bash(timeout 8 cargo search serde)",
+      "Bash(mkdir -p src static && ls)",
+      "Bash(./target/debug/scheduleur)",
+      "Bash(echo \"server pid $!\")",
+      "Bash(kill 27769)"
+    ],
+    "additionalDirectories": [
+      "/run/media/flesager/part_1TB_disck/prg/scheduleur"
+    ]
+  }
+}
